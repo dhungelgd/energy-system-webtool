@@ -183,3 +183,119 @@ def test_a_file_whose_dates_repeat_and_have_no_time_of_day_gives_no_division_by_
 
     assert bulk.master.table.time is None and bulk.master.table.messages[0].code == "time_unusable"
     assert results["demand"][1] is None and len(results["demand"][0].values) == 10                 # the rows are taken as hours
+
+
+# ---------------------------------------------------------------------------
+# a demand from a measured load profile holds kW
+# ---------------------------------------------------------------------------
+
+def a_draft_with_a_demand(profile_type=None):
+    draft = ScenarioDraft(steps=48)
+    draft.set("demand", True)
+    if profile_type:
+        draft.component("demand").blocks["demand"]["profile_type"] = profile_type
+
+    return draft
+
+
+def take_over(content, column=None, choose=None, draft=None, name="netz.csv", **choices):
+    """The file of the load profile page taken over by the card into a draft that has a demand."""
+
+    profile = ready(content, name, **({"value_column": column} if column else {}), **choices)
+    bulk = bulk_from_profile(profile)
+    draft = draft or a_draft_with_a_demand()
+    components = BulkSession.components_with_series(draft)
+    bulk.update(components)
+    if choose is not None:
+        bulk.choose("demand", choose)
+        bulk.update(components)
+
+    return profile, bulk, draft, bulk.apply(draft, components)
+
+
+def demand_type(draft):
+    return draft.component("demand").blocks["demand"].get("profile_type", "annual_share")
+
+
+def test_a_demand_from_a_power_or_an_energy_is_measured_and_one_from_shares_or_from_nothing_is_not():
+    power = bulk_from_profile(ready(several_columns("kw"), value_column="strom_hoch_kw"))
+    energy = bulk_from_profile(ready(several_columns("kwh"), value_column="strom_hoch_kwh"))
+    lines = ["time,anteil"] + [f"2026-01-0{day} {hour:02d}:00,{1 / 72}" for day in (1, 2, 3) for hour in range(24)]
+    shares = bulk_from_profile(ready(("\n".join(lines) + "\n").encode(), energy_kwh=7200.0))
+    unsure = ProfileSession(several_columns(), "a.csv")
+    unsure.read()
+
+    assert power.measured == {"demand"} and energy.measured == {"demand"}
+    assert shares.measured == set() and bulk_from_profile(unsure).measured == set()
+
+
+def test_the_demand_of_a_quarter_hour_profile_in_kw_becomes_absolute_and_has_the_energy_of_the_profile():
+    content, _ = two_column_file()
+    assert demand_type(a_draft_with_a_demand()) == "annual_share"                                  # the default
+
+    profile, bulk, draft, done = take_over(content)
+
+    assert done == ["demand"] and demand_type(draft) == "absolute" and bulk.absolute_set is True
+    assert len(draft.series_of("demand").values) == 48
+    assert sum(draft.series_of("demand").values) == pytest.approx(profile.profile.energy_kwh())      # not four times too big
+
+
+def test_the_demand_of_a_quarter_hour_profile_in_kwh_becomes_absolute_and_has_the_energy_of_the_profile():
+    content, _ = two_column_file("Verbrauch kWh", value=lambda t: 2 + t.hour / 10)
+
+    profile, bulk, draft, done = take_over(content)
+
+    assert demand_type(draft) == "absolute" and profile.profile.unit == "kWh"
+    assert sum(draft.series_of("demand").values) == pytest.approx(profile.profile.energy_kwh())
+
+
+def test_the_analysed_column_of_an_hourly_file_becomes_the_absolute_demand_with_its_own_values():
+    profile, bulk, draft, done = take_over(several_columns("kw"), column="strom_hoch_kw", draft=a_draft_with_a_demand())
+
+    assert demand_type(draft) == "absolute" and bulk.mapping["demand"] == "strom_hoch_kw"
+    assert draft.series_of("demand").values[:3] == pytest.approx([0.8, 0.81, 0.82])
+
+
+def test_when_the_visitor_chose_another_column_for_the_demand_the_type_is_left_as_it_is():
+    profile, bulk, draft, done = take_over(several_columns("kw"), column="strom_hoch_kw", choose="strom_niedrig_kw")
+
+    assert done == ["demand"] and demand_type(draft) == "annual_share" and bulk.absolute_set is False
+
+
+def test_a_demand_that_is_absolute_already_is_not_said_to_have_been_set():
+    profile, bulk, draft, done = take_over(two_column_file()[0], draft=a_draft_with_a_demand("absolute"))
+
+    assert demand_type(draft) == "absolute" and bulk.absolute_set is False
+
+
+def test_a_file_without_a_preferred_column_and_a_column_of_shares_leave_the_type_alone():
+    plain = BulkSession(two_column_file()[0], "netz.csv")
+    draft = a_draft_with_a_demand()
+    components = BulkSession.components_with_series(draft)
+    plain.update(components)
+    plain.apply(draft, components)
+    lines = ["time,anteil"] + [f"2026-01-0{day} {hour:02d}:00,{1 / 72}" for day in (1, 2, 3) for hour in range(24)]
+
+    _, shares, shares_draft, _ = take_over(("\n".join(lines) + "\n").encode(), energy_kwh=7200.0, draft=ScenarioDraft(steps=72))
+
+    assert demand_type(draft) == "annual_share" and plain.absolute_set is False
+    assert shares.absolute_set is False
+
+
+def test_taking_the_same_file_over_again_changes_nothing_and_says_nothing():
+    profile, bulk, draft, done = take_over(two_column_file()[0])
+    components = BulkSession.components_with_series(draft)
+
+    again = bulk.apply(draft, components)
+
+    assert done == ["demand"] and again == [] and bulk.absolute_set is False and demand_type(draft) == "absolute"
+
+
+def test_another_component_keeps_its_type_when_the_demand_becomes_absolute():
+    draft = a_draft_with_a_demand()
+    draft.set("heat_demand", True)
+
+    take_over(two_column_file()[0], draft=draft)
+
+    assert demand_type(draft) == "absolute"
+    assert draft.component("heat_demand").blocks["demand"].get("profile_type", "annual_share") == "annual_share"

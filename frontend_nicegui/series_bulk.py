@@ -62,6 +62,10 @@ class BulkSession:
         self.applied = {}                                   # component key -> (column, choices) when its series was taken
         self.preferred = {}                                 # component key -> the column that the visitor worked with on another
                                                             # page (the load profile): the suggestion takes it before the name
+        self.measured = set()                               # component keys whose preferred column is a measured power or energy:
+                                                            # such a demand holds kW ("absolute"), not shares of the annual demand
+                                                            # (only "demand" today: the block of that name holds the type)
+        self.absolute_set = False                           # the last apply put a demand to "absolute" (the card says so)
 
     # ----- the file ----------------------------------------------------------
 
@@ -246,6 +250,15 @@ class BulkSession:
     def apply(self, draft, components):
         """Give each assigned component its series, except those that have it already from this file. Returns the keys
         of the components that got one now."""
+
+        self.absolute_set = False
+        for component in components:  # before the series are made: its type decides how the steps of an hour are put together
+            key = component.template
+            if (key in self.measured and self.mapping.get(key) is not None
+                    and self.mapping[key] == self.preferred.get(key) and component.blocks[key].get(
+                        "profile_type") != "absolute"):
+                component.blocks[key]["profile_type"] = "absolute"
+                self.absolute_set = True
 
         done = []
         for key, (data, problem) in self.results(components, draft.start).items():

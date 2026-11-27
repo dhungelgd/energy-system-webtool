@@ -140,6 +140,7 @@
   "bulk.col.column": "Spalte",
   "bulk.col.kind": "Sieht aus wie",
   "bulk.col.values": "Werte",
+  "bulk.demand_absolute": "Der Strombedarf enthält jetzt die gemessene Leistung in kW, weil er aus Ihrem Lastprofil stammt. Der Jahresverbrauch wird nicht benutzt.",
   "bulk.done.one": "1 Zeitreihe wurde aus der Datei {file} übernommen.",
   "bulk.done.other": "{count} Zeitreihen wurden aus der Datei {file} übernommen.",
   "bulk.from_profile": "Datei der Lastprofil-Seite verwenden: {name}",

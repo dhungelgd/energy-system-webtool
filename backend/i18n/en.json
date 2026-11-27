@@ -140,6 +140,7 @@
   "bulk.col.column": "Column",
   "bulk.col.kind": "Looks like",
   "bulk.col.values": "Values",
+  "bulk.demand_absolute": "The electricity demand now holds the measured power in kW, because it comes from your load profile. The annual demand is not used.",
   "bulk.done.one": "1 time series was taken from the file {file}.",
   "bulk.done.other": "{count} time series were taken from the file {file}.",
   "bulk.from_profile": "Use the file of the load profile page: {name}",

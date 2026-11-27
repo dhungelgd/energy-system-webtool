@@ -273,6 +273,8 @@ def render_bulk(state, tr, on_series_change, on_components, on_period):
                 with ui.row().classes("items-center gap-2 no-wrap"):
                     ui.icon("check_circle", color="positive")
                     ui.label(tr.plural("bulk.done", count, file=file)).mark("series-bulk-done")
+                if state.bulk is not None and state.bulk.absolute_set:
+                    ui.label(tr("bulk.demand_absolute")).classes("text-grey text-sm").mark("series-bulk-absolute")
 
             ui.upload(
                 label=tr("bulk.upload"), on_upload=receive, auto_upload=True, max_files=1,

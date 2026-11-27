@@ -27,8 +27,10 @@ def bulk_from_profile(profile_session):
         profile = profile_session.profile
         if profile.value_column is not None:
             bulk.preferred["demand"] = profile.value_column
-        if profile.unit in UNITS:
+        if profile.unit in UNITS:  # a measured power or energy, not shares of a year
             bulk.master.aggregate = "sum" if UNITS[profile.unit][1] else "mean"
+            if profile.value_column is not None:
+                bulk.measured.add("demand")
 
     return bulk
 

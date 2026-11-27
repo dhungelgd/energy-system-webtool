@@ -1,6 +1,7 @@
 """One file for the whole session on the NiceGUI page: the file that the load profile page holds is also the file of the
 optimization (simulated user)."""
 
+import asyncio
 import pytest
 
 pytest.importorskip("nicegui")
@@ -23,8 +24,21 @@ from tests.test_nicegui_profile import (  # noqa: E402
 from tests.test_series_bulk import ALL, csv  # noqa: E402
 
 
+async def wait_until(check, seconds=10):
+    """Wait until `check()` is true, at most `seconds`: the page does some of its work in threads, and a fixed wait is a guess that
+    a slow or a busy computer can lose."""
+
+    for _ in range(int(seconds / 0.2)):
+        if check():
+            return True
+        await asyncio.sleep(0.2)
+
+    return check()
+
+
 async def link(user: User):
     user.find(marker="profile-use-in-optimization").click()
+    await wait_until(lambda: field(user, "area-bar").value == "optimization")
     await settle()
 
 
@@ -236,3 +250,60 @@ async def test_a_file_with_the_date_and_the_time_of_day_in_two_columns_can_be_an
     assert "2024-02-05 00:00" in field(user, "series-bulk-period-info").text and "48" in field(user, "series-bulk-period-info").text
     assert exists(user, "series-bulk-status-demand") and not exists(user, "series-bulk-error")
     assert any("48" in line for line in texts(user, "series-bulk-status-demand"))
+
+
+# ---------------------------------------------------------------------------
+# a demand from a measured load profile holds kW
+# ---------------------------------------------------------------------------
+
+async def test_taking_over_a_quarter_hour_profile_says_that_the_demand_holds_the_measured_power_in_kw(user: User):
+    await loaded(user)
+    await link(user)
+    user.find(marker="series-bulk-add-components").click()
+    await settle()
+    assert not exists(user, "series-bulk-absolute")                                       # nothing was taken over yet
+
+    user.find(marker="series-bulk-use").click()
+    await settle()
+
+    assert exists(user, "series-bulk-done") and field(user, "series-bulk-absolute").text == (
+        "The electricity demand now holds the measured power in kW, because it comes from your load profile. The annual demand is not used.")
+
+
+async def test_the_note_about_the_measured_demand_is_in_german_for_a_german_page(user: User):
+    await loaded(user, query="?area=profile&lang=de")
+    await link(user)
+    user.find(marker="series-bulk-add-components").click()
+    await settle()
+    user.find(marker="series-bulk-use").click()
+    await settle()
+
+    assert field(user, "series-bulk-absolute").text.startswith("Der Strombedarf enthält jetzt die gemessene Leistung in kW")
+
+
+async def test_there_is_no_note_when_the_visitor_took_another_column_for_the_demand(user: User):
+    await to_profile(user)
+    await upload(user, several_columns_file(), "zeitreihen.csv")
+    field(user, "profile-ask-column").set_value("strom_hoch_kwh")
+    await apply(user)
+    await link(user)
+    user.find(marker="series-bulk-add-components").click()
+    await settle()
+    field(user, "series-bulk-map-demand").set_value("strom_niedrig_kwh")
+    await settle()
+
+    user.find(marker="series-bulk-use").click()
+    await settle()
+
+    assert exists(user, "series-bulk-done") and not exists(user, "series-bulk-absolute")
+
+
+async def test_there_is_no_note_for_a_file_that_was_uploaded_in_the_card_itself(user: User):
+    await user.open("/")
+    await upload_bulk(user, csv(ALL))
+    user.find(marker="series-bulk-add-components").click()
+    await settle()
+    user.find(marker="series-bulk-use").click()
+    await settle()
+
+    assert exists(user, "series-bulk-done") and not exists(user, "series-bulk-absolute")
