@@ -1440,3 +1440,83 @@ async def test_the_hourly_tab_is_in_german_for_a_german_page(user: User, monkeyp
     assert texts(user, "prepare-verdict") == ["In Ordnung: das Profil kann so benutzt werden."]
     assert texts(user, "prepare-card-period")[2] == "504 Stunden" and calls[0][1] == "Lastgang_stunden.csv"
     assert texts(user, "prepare-intro")[1].startswith("Die Optimierung rechnet mit Stundenwerten.")
+
+
+# ---------------------------------------------------------------------------
+# the PDF report of the analysis
+# ---------------------------------------------------------------------------
+
+async def test_the_page_has_a_button_for_the_pdf_report_once_the_profile_is_analysed_and_not_before(user: User):
+    await to_profile(user)
+    assert not exists(user, "profile-report")
+    await upload(user, a_file(columns=("Last A kW", "Last B kW"))[0], "zwei.csv")
+    assert not exists(user, "profile-report")                                    # the file asks for the column first
+
+    await loaded(user)
+
+    assert exists(user, "profile-report") and field(user, "profile-report").text == "Download the PDF report"
+
+
+async def test_the_button_gives_the_report_as_a_pdf_named_after_the_file(user: User, monkeypatch):
+    pytest.importorskip("reportlab")
+    pytest.importorskip("matplotlib")
+    from nicegui import ui
+
+    await loaded(user)
+    calls = []                                                  # after the page is open: NiceGUI puts its own stand-in there when it opens
+    monkeypatch.setattr(ui.download, "content", lambda content, filename=None, media_type="": calls.append((content, filename, media_type)))
+
+    user.find(marker="profile-report").click()
+    for _ in range(100):
+        if calls:
+            break
+        await asyncio.sleep(0.2)
+
+    content, filename, media_type = calls[0]
+    assert content[:5] == b"%PDF-" and filename == "Lastgang_load_profile_report.pdf" and media_type == "application/pdf"
+    assert not field(user, "profile-report").props.get("loading") and field(user, "profile-report").enabled
+
+
+async def test_the_report_is_in_german_for_a_german_page(user: User, monkeypatch):
+    pytest.importorskip("reportlab")
+    pytest.importorskip("matplotlib")
+    from nicegui import ui
+
+    await loaded(user, query="?area=profile&lang=de")
+    assert field(user, "profile-report").text == "PDF-Bericht herunterladen"
+    calls = []
+    monkeypatch.setattr(ui.download, "content", lambda content, filename=None, media_type="": calls.append((content, filename, media_type)))
+
+    user.find(marker="profile-report").click()
+    for _ in range(100):
+        if calls:
+            break
+        await asyncio.sleep(0.2)
+
+    assert calls[0][1] == "Lastgang_lastprofil_bericht.pdf" and b"LASTPROFIL-BERICHT" not in calls[0][0][:10]
+
+
+async def test_when_the_report_cannot_be_made_the_visitor_is_told_and_the_page_goes_on(user: User, monkeypatch, caplog):
+    from nicegui import ui
+
+    import frontend_nicegui.profile_report_pdf as report_module
+
+    def broken(session, tr, today=None):
+        raise RuntimeError("the drawing went wrong")
+
+    await loaded(user)
+    monkeypatch.setattr(report_module, "build_profile_pdf", broken)
+    calls = []
+    monkeypatch.setattr(ui.download, "content", lambda content, filename=None, media_type="": calls.append(content))
+
+    user.find(marker="profile-report").click()
+    for _ in range(100):
+        if user.notify.contains("The report could not be created."):
+            break
+        await asyncio.sleep(0.05)
+
+    assert user.notify.contains("The report could not be created.") and calls == []
+    assert not user.notify.contains("the drawing went wrong")             # the details are not for the visitor ...
+    assert "the drawing went wrong" in caplog.text                        # ... but for the developers
+    caplog.clear()                                                        # the log entry is expected here
+    assert exists(user, "analysis-kpis") and field(user, "profile-report").enabled and not field(user, "profile-report").props.get("loading")

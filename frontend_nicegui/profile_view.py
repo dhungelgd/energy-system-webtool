@@ -352,8 +352,30 @@ def make_profile_view(state, open_area=None):
 
     # ----- the analysis -------------------------------------------------------
 
+    async def download_report(button):
+        """Give the PDF report of the analysis to the visitor. The report is made in a thread; if it fails, the visitor is told and the
+        page goes on."""
+
+        from frontend_nicegui.profile_report_pdf import build_profile_pdf, \
+            profile_report_file_name  # here: the page works without the library
+
+        tr, session = state.tr, state.profile
+        button.props("loading")
+        button.disable()
+        try:
+            content = await run.io_bound(build_profile_pdf, session, tr)
+        except Exception:  # noqa: BLE001 - the page must stay alive whatever happens
+            logger.exception("The report of the load profile could not be created")
+            ui.notify(tr("profile.report.failed"), type="negative")
+            return
+        finally:
+            button.props(remove="loading")
+            button.enable()
+
+        ui.download.content(content, profile_report_file_name(session.filename, tr), "application/pdf")
+
     def settings_row(session):
-        """The choices that the analysis depends on: whose holidays count, and which period."""
+        """The choices that the analysis depends on: whose holidays count, and which period; and the report."""
 
         tr = state.tr
         choices = session.analysis_choices
@@ -377,6 +399,10 @@ def make_profile_view(state, open_area=None):
             ui.select(
                 state_options(tr), value=chosen_state, label=tr("analysis.settings.state"), on_change=choose_state,
             ).props("outlined dense").classes("min-w-[16rem]").mark("analysis-state")
+            if session.analysis is not None:
+                ui.space()
+                report = ui.button(tr("profile.report.button"), icon="picture_as_pdf", on_click=lambda: download_report(report)).props(
+                    "outline no-caps").mark("profile-report")
             if chosen_state == "BY":
                 ui.checkbox(
                     tr("analysis.settings.catholic"), value=choices.get("catholic_municipality", True), on_change=choose_catholic,
