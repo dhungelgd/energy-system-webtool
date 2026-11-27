@@ -275,13 +275,19 @@ def render_bulk(state, tr, on_series_change, on_components, on_period):
                     ui.label(tr.plural("bulk.done", count, file=file)).mark("series-bulk-done")
                 if state.bulk is not None and state.bulk.absolute_set:
                     ui.label(tr("bulk.demand_absolute")).classes("text-grey text-sm").mark("series-bulk-absolute")
+                if state.bulk is not None and state.bulk.annual_set:
+                    ui.label(
+                        tr("bulk.demand_annual", energy=tr.integer(int(round(state.bulk.annual["demand"]))))).classes(
+                        "text-grey text-sm").mark("series-bulk-annual")
 
             ui.upload(
                 label=tr("bulk.upload"), on_upload=receive, auto_upload=True, max_files=1,
             ).props(f"accept={ACCEPT} flat bordered").classes("w-full").mark("series-bulk-upload")
 
-            if state.profile is not None and state.profile.file.readable and not is_the_file_of(state.bulk, state.profile):
-                ui.button(tr("bulk.from_profile", name=state.profile.filename), icon="description", on_click=use_profile_file).props(
+            if state.profile is not None and state.profile.file.readable and not is_the_file_of(state.bulk,
+                                                                                                state.profile):
+                ui.button(tr("bulk.from_profile", name=state.profile.filename), icon="description",
+                          on_click=use_profile_file).props(
                     "outline no-caps").mark("series-bulk-from-profile")
 
             if state.bulk is not None:

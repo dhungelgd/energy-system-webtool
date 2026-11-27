@@ -251,3 +251,23 @@ def profile_figure(power_kw, tr=ENGLISH):
     figure.update_xaxes(type="date", rangeslider=dict(visible=True, thickness=0.08), hoverformat=tr("profile.stamp_format"))
 
     return figure
+
+
+def hourly_figure(hourly, tr=ENGLISH):
+    """The hourly profile as a line, with the repaired hours marked."""
+
+    times = list(hourly.index.strftime("%Y-%m-%d %H:%M"))
+    figure = go.Figure(go.Scattergl(
+        x=times, y=hourly.values, mode="lines", line=dict(color=ENERGY_COLOR, width=1.5), name=tr("hourly.chart.values"),
+        hovertemplate="%{x}<br>%{y:.2f} kW<extra></extra>"))
+    marked = [position for position, flag in enumerate(hourly.repaired) if flag]
+    if marked:
+        figure.add_trace(go.Scattergl(
+            x=[times[position] for position in marked], y=[hourly.values[position] for position in marked], mode="markers",
+            marker=dict(color=LIMIT_COLOR, size=7), name=tr("hourly.chart.repaired"), hovertemplate="%{x}<br>%{y:.2f} kW<extra></extra>"))
+
+    figure = _layout(figure, None, tr("result.chart.power"), tr, showlegend=bool(marked))
+    figure.update_layout(height=PROFILE_HEIGHT)
+    figure.update_xaxes(type="date", rangeslider=dict(visible=True, thickness=0.08), hoverformat=tr("profile.stamp_format"))
+
+    return figure

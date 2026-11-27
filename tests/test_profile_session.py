@@ -408,3 +408,42 @@ def test_a_csv_file_has_no_names_of_sheets_and_no_overview():
     session = session_of(a_day()[0])
 
     assert session.sheet_names == [] and session.load_sheet_overview() == []
+
+
+# ---------------------------------------------------------------------------
+# the hourly profile for the optimization
+# ---------------------------------------------------------------------------
+
+def test_the_hourly_profile_is_worked_out_once_for_an_analysis_and_again_for_the_next():
+    from backend.hourly_profile import HourlyProfile
+
+    text, _ = two_years()
+    session = session_of(text)
+    session.read()
+
+    first = session.prepared()
+
+    assert isinstance(first, HourlyProfile) and first.steps == 8760 and session.prepared() is first
+    session.choose_analysis(year=None)
+    session.analyse()
+    assert session.prepared() is not first                                      # another period: worked out again
+
+
+def test_a_profile_that_cannot_be_made_hourly_gives_the_error_and_keeps_it_until_the_next_analysis():
+    from backend.hourly_profile import HourlyError
+
+    text, _ = two_years()
+    session = session_of(text)
+    session.read()
+    session.choose_analysis(year=None)
+    session.analyse()
+
+    error = session.prepared()
+
+    assert isinstance(error, HourlyError) and error.code == "too_long" and session.prepared() is error
+
+
+def test_without_an_analysis_there_is_no_hourly_profile():
+    session = session_of(a_day()[0])
+
+    assert session.prepared() is None

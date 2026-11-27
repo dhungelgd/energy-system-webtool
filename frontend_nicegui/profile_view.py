@@ -5,16 +5,19 @@ profile_session.py and the charts in analysis_charts.py; this file only builds t
 
 import logging
 from datetime import timedelta
+from pathlib import Path
 
 from nicegui import background_tasks, events, run, ui
 
 from backend.holidays_de import DEFAULT_STATE
+from backend.hourly_profile import hourly_text
 from backend.load_analysis import analysis_text
 from backend.load_profile import UnitText, profile_text
 from backend.timeseries_import import ImportOptions, StepText
 from frontend_nicegui.analysis_charts import (
     duration_figure,
     heatmap_figure,
+    hourly_figure,
     monthly_figure,
     profile_figure,
     seasonal_figure,
@@ -27,6 +30,8 @@ from frontend_nicegui.analysis_view import (
     CAP_MIN_SHARE,
     FILE_COLUMNS,
     SHEET_COLUMNS,
+    VERDICT_ICONS,
+    VERDICT_TEXTS,
     cap_items,
     cap_limit,
     column_rows,
@@ -34,6 +39,7 @@ from frontend_nicegui.analysis_view import (
     kpi_items,
     near_peak_text,
     peak_rows,
+    prepare_items,
     profile_in_period,
     sheet_rows,
     state_options,
@@ -42,13 +48,13 @@ from frontend_nicegui.analysis_view import (
 from frontend_nicegui.chart_style import as_chart
 from frontend_nicegui.profile_session import ProfileSession
 from frontend_nicegui.series_widgets import ACCEPT, notice_line, preview_block, settings_box
-from frontend_nicegui.shared_file import bulk_from_profile, is_the_file_of
+from frontend_nicegui.shared_file import bulk_from_hourly, bulk_from_profile, is_the_file_of
 
 logger = logging.getLogger(__name__)
 
 UNIT_ORDER = ("kW", "kWh", "W", "Wh", "MW", "MWh")                  # the units to choose from
 NOTICE_ICONS = {"warning": ("warning", "warning"), "info": ("info", "primary")}
-OVERVIEW, PATTERNS, PEAKS, QUALITY = "overview", "patterns", "peaks", "quality"         # the tabs of the analysis
+OVERVIEW, PATTERNS, PEAKS, PREPARE, QUALITY = "overview", "patterns", "peaks", "prepare", "quality"         # the tabs of the analysis
 OPTIMIZATION_AREA = "optimization"                                                       # where the visitor goes with the file
 SYSTEM_VIEW = "system"                                                                    # the view of the optimization with the card
 PEAK_COLUMNS = {                                                                          # the columns of the table of peaks
@@ -122,7 +128,7 @@ def make_profile_view(state, open_area=None):
         await read(state.profile)
 
     def remove():
-        if is_the_file_of(state.bulk, state.profile):  # the file is not kept in the optimization either
+        if is_the_file_of(state.bulk, state.profile):               # the file is not kept in the optimization either
             state.bulk, state.bulk_done = None, None
             state.refresh_bulk()
         state.profile = None
@@ -175,8 +181,7 @@ def make_profile_view(state, open_area=None):
             session.sheet_loading = True
             background_tasks.create(load_sheet_info(session))
 
-        with ui.expansion(tr("profile.sheets.title"), value=session.sheets_open, on_value_change=toggled).classes(
-                "w-full").mark(
+        with ui.expansion(tr("profile.sheets.title"), value=session.sheets_open, on_value_change=toggled).classes("w-full").mark(
                 "profile-sheets"):
             ui.label(tr("profile.sheets.hint")).classes("text-grey text-sm")
             if session.sheet_info is None:
@@ -185,10 +190,8 @@ def make_profile_view(state, open_area=None):
                         ui.spinner()
                         ui.label(tr("profile.sheets.loading"))
                 return
-            columns = [{"name": name, "label": tr(key), "field": name, "align": "left"} for name, key in
-                       SHEET_COLUMNS.items()]
-            ui.table(columns=columns, rows=sheet_rows(session.sheet_info, current_sheet(session), tr),
-                     row_key="sheet").props(
+            columns = [{"name": name, "label": tr(key), "field": name, "align": "left"} for name, key in SHEET_COLUMNS.items()]
+            ui.table(columns=columns, rows=sheet_rows(session.sheet_info, current_sheet(session), tr), row_key="sheet").props(
                 "flat dense").classes("w-full").mark("profile-sheets-table")
 
     def current_sheet(session):
@@ -206,8 +209,7 @@ def make_profile_view(state, open_area=None):
         if session.file.readable:
             settings_box(session.file, state.tr, "profile", read_again)
         if not session.file.readable or session.file.options != ImportOptions():
-            ui.button(state.tr("profile.settings.reset"), on_click=reset_file_settings).props(
-                "flat no-caps dense").mark(
+            ui.button(state.tr("profile.settings.reset"), on_click=reset_file_settings).props("flat no-caps dense").mark(
                 "profile-settings-reset")
 
     def contents_card(session):
@@ -234,11 +236,11 @@ def make_profile_view(state, open_area=None):
 
         with ui.card().classes("w-full gap-3").mark("profile-file-card"):
             if session is not None:
-                several_sheets = len(session.sheet_names) > 1  # also when the sheet that is read cannot be
+                several_sheets = len(session.sheet_names) > 1                # also when the sheet that is read cannot be
                 with ui.row().classes("items-center gap-3 w-full"):
                     ui.icon("description", color="primary")
                     ui.label(tr("profile.file", name=session.filename)).classes("font-semibold").mark("profile-file")
-                    if several_sheets:  # always in sight: the visitor can go to another sheet at any time
+                    if several_sheets:                      # always in sight: the visitor can go to another sheet at any time
                         with ui.column().classes("w-64"):
                             ui.select(
                                 session.sheet_names, value=current_sheet(session), label=tr("series.sheet"),
@@ -488,6 +490,68 @@ def make_profile_view(state, open_area=None):
             capping_view()
             ui.label(tr("analysis.peaks.cap_note")).classes("text-grey text-sm").mark("analysis-cap-note")
 
+    async def use_hourly(prepared):
+        """Give the hourly profile to the optimization: its card shows it as a file, with the demand suggested."""
+
+        stem = Path(state.profile.filename).stem
+        shares = state.profile.profile.unit == "share"                 # a normalized profile stays normalized
+        state.bulk = await run.io_bound(bulk_from_hourly, prepared, f"{stem}_{state.tr('hourly.file_suffix')}.csv", "load_kw", shares)
+        state.bulk_done = None
+        state.view = SYSTEM_VIEW
+        state.refresh_bulk()
+        if open_area is not None:
+            open_area(OPTIMIZATION_AREA)
+
+    def download_hourly(prepared):
+        stem = Path(state.profile.filename).stem
+        ui.download.content(prepared.to_csv_bytes(flags=True), f"{stem}_{state.tr('hourly.file_suffix')}.csv", "text/csv")
+
+    def prepare(session):
+        """The hourly profile for the optimization: what will be handed over, what was repaired, and the way into the optimization.
+        It is worked out when this tab is opened."""
+
+        tr = state.tr
+        prepared = session.prepared()
+
+        with ui.card().classes("w-full gap-2").mark("prepare-intro"):
+            ui.label(tr("hourly.title")).classes("text-xl font-semibold")
+            ui.label(tr("hourly.intro")).classes("text-grey")
+
+        if isinstance(prepared, Exception):
+            with ui.card().classes("w-full gap-2").mark("prepare-refused"):
+                with ui.row().classes("items-center gap-2 no-wrap"):
+                    ui.icon("cancel", color="negative")
+                    ui.label(tr("hourly.verdict.refused")).classes("font-semibold")
+                ui.label(hourly_text(prepared, tr)).classes("text-negative").mark("prepare-error")
+                ui.label(tr("hourly.refused_hint")).classes("text-grey text-sm")
+            return
+
+        icon, color = VERDICT_ICONS[prepared.verdict]
+        with ui.row().classes("items-center gap-2 no-wrap").mark("prepare-verdict"):
+            ui.icon(icon, color=color)
+            ui.label(tr(VERDICT_TEXTS[prepared.verdict])).classes("font-semibold")
+
+        with ui.row().classes("w-full gap-4").mark("prepare-cards"):
+            for item in prepare_items(prepared, tr):
+                with ui.card().classes("flex-1 gap-1").style("min-width: 14rem").mark(f"prepare-card-{item['key']}"):
+                    ui.label(item["label"]).classes("text-grey text-sm")
+                    ui.label(item["value"]).classes("text-lg font-semibold")
+                    ui.label(item["sub"]).classes("text-grey text-xs")
+        if prepared.clock_hours:
+            ui.label(tr("hourly.clock_note")).classes("text-grey text-sm").mark("prepare-clock")
+
+        if session.profile.unit == "share":
+            ui.label(tr("hourly.shares_note")).classes("text-grey text-sm").mark("prepare-shares")
+
+        chart_card("prepare", tr("hourly.chart.title"), tr("hourly.chart.hint"), hourly_figure(prepared, tr), "hourly", wide=True)
+
+        with ui.row().classes("items-center gap-3"):
+            with ui.button(tr("hourly.use"), icon="arrow_forward", on_click=lambda: use_hourly(prepared)).props(
+                    "no-caps color=primary").mark("prepare-use"):
+                ui.tooltip(tr("hourly.use_hint")).classes("text-body2")
+            ui.button(tr("hourly.download"), icon="download", on_click=lambda: download_hourly(prepared)).props("outline no-caps").mark(
+                "prepare-download")
+
     def quality(session):
         """What was read, the details of the file that can be changed, and the notes of the check."""
 
@@ -508,15 +572,16 @@ def make_profile_view(state, open_area=None):
         warnings = sum(1 for notice in session.profile.notices if notice[0] == "warning")
 
         def switch_tab(event):
-            opening_patterns = event.value == PATTERNS and state.profile_tab != PATTERNS
+            opening_heavy = event.value in (PATTERNS, PREPARE) and state.profile_tab != event.value
             state.profile_tab = event.value
-            if opening_patterns:
-                view.refresh()                          # the patterns are built now, not before
+            if opening_heavy:
+                view.refresh()                          # the patterns and the hourly profile are built now, not before
 
         with ui.tabs(value=state.profile_tab, on_change=switch_tab).classes("w-full").mark("analysis-tabs") as tabs:
             ui.tab(OVERVIEW, tr("analysis.tab.overview")).mark("analysis-tab-overview")
             ui.tab(PATTERNS, tr("analysis.tab.patterns")).mark("analysis-tab-patterns")
             ui.tab(PEAKS, tr("analysis.tab.peaks")).mark("analysis-tab-peaks")
+            ui.tab(PREPARE, tr("analysis.tab.prepare")).mark("analysis-tab-prepare")
             with ui.tab(QUALITY, tr("analysis.tab.quality")).mark("analysis-tab-quality"):
                 if warnings:
                     ui.badge(str(warnings)).props("color=warning floating").mark("analysis-quality-badge")
@@ -529,6 +594,9 @@ def make_profile_view(state, open_area=None):
                     patterns(session.analysis)
             with ui.tab_panel(PEAKS).classes("gap-4").mark("analysis-panel-peaks"):
                 peaks(session.analysis)
+            with ui.tab_panel(PREPARE).classes("gap-4").mark("analysis-panel-prepare"):
+                if state.profile_tab == PREPARE:
+                    prepare(session)
             with ui.tab_panel(QUALITY).classes("gap-4").mark("analysis-panel-quality"):
                 quality(session)
 
@@ -559,7 +627,7 @@ def make_profile_view(state, open_area=None):
         elif session.error is not None:
             ui.label(profile_text(session.error, tr)).classes("text-negative").mark("profile-error")
             with ui.card().classes("w-full gap-3").mark("profile-error-settings"):
-                file_settings(session)  # the way the file is read may be the reason: let the visitor change it
+                file_settings(session)              # the way the file is read may be the reason: let the visitor change it
         elif session.profile is not None:
             if session.ready:
                 analysis_block(session)

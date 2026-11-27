@@ -411,3 +411,46 @@ def test_a_strip_below_the_chart_zooms_and_the_axes_say_the_power_and_the_time_i
     assert english.layout.yaxis.title.text == "Power (kW)" and german.layout.yaxis.title.text == "Leistung (kW)"
     assert english.layout.xaxis.hoverformat == "%Y-%m-%d %H:%M" and german.layout.xaxis.hoverformat == "%d.%m.%Y %H:%M"
     assert profile_figure(week()[0], EN).layout.height == 420 and english.layout.showlegend is False
+
+
+# ---------------------------------------------------------------------------
+# the hourly profile for the optimization
+# ---------------------------------------------------------------------------
+
+def make_hourly_for_chart(gap=()):
+    from backend.hourly_profile import hourly_profile
+
+    series, step = week("60min", days=21, spike=False)
+    values = series.copy()
+    values.iloc[list(gap)] = np.nan
+
+    return hourly_profile(analyze(values, step))
+
+
+def test_the_hourly_chart_has_a_point_for_each_hour_and_no_marks_when_nothing_was_repaired():
+    from frontend_nicegui.analysis_charts import hourly_figure
+
+    figure = hourly_figure(make_hourly_for_chart(), EN)
+
+    assert len(figure.data) == 1 and len(figure.data[0].x) == 504 and figure.data[0].type == "scattergl"
+    assert figure.data[0].x[0] == "2023-02-06 00:00" and figure.data[0].y[10] == 100.0 and figure.layout.showlegend is False
+
+
+def test_the_repaired_hours_are_marked_in_their_own_colour_and_the_legend_says_what_the_marks_are():
+    from frontend_nicegui.analysis_charts import hourly_figure
+
+    figure = hourly_figure(make_hourly_for_chart([34, 200, 201, 202]), EN)
+
+    marks = figure.data[1]
+    assert [trace.name for trace in figure.data] == ["Hourly mean", "Repaired hours"] and figure.layout.showlegend is True
+    assert list(marks.x) == ["2023-02-07 10:00", "2023-02-14 08:00", "2023-02-14 09:00", "2023-02-14 10:00"]
+    assert list(marks.y) == [100.0, 100.0, 100.0, 100.0] and marks.mode == "markers" and marks.marker.color == "#C0392B"
+
+
+def test_the_hourly_chart_has_the_strip_to_zoom_and_says_its_names_in_german():
+    from frontend_nicegui.analysis_charts import hourly_figure
+
+    figure = hourly_figure(make_hourly_for_chart([34, 200, 201, 202]), DE)
+
+    assert figure.layout.xaxis.rangeslider.visible is True and figure.layout.height == 420
+    assert [trace.name for trace in figure.data] == ["Stundenmittel", "Reparierte Stunden"] and figure.layout.yaxis.title.text == "Leistung (kW)"

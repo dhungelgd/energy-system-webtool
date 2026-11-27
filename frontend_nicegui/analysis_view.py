@@ -176,3 +176,33 @@ def column_rows(file, analysed, tr):
         "kind": component_label(tr, kind_of(column)) if kind_of(column) is not None else tr("bulk.kind.unknown"),
         "note": tr("profile.sheets.current") if column == analysed else "",
     } for column in file.columns()]
+
+
+VERDICT_TEXTS = {"fine": "hourly.verdict.fine",
+                     "repaired": "hourly.verdict.repaired"}  # literal keys: the test of the texts finds them
+VERDICT_ICONS = {"fine": ("check_circle", "positive"), "repaired": ("build_circle", "warning")}
+
+
+def prepare_items(hourly, tr):
+    """The cards of the hourly profile: period, energy, highest hour (and the highest value of the file), repaired hours; as a list
+    of dicts with `key`, `label`, `value` and `sub`."""
+
+    shown = tr("result.chart.date_format")
+    kw = lambda value: f"{tr.number(round(value, 1))} kW"  # noqa: E731
+    repaired = tr("hourly.card.repaired_none") if hourly.repaired_hours == 0 else tr(
+        "hourly.card.repaired_sub", straight=tr.integer(hourly.interpolated_hours),
+        typical=tr.integer(hourly.typical_hours),
+        longest=tr.integer(hourly.longest_gap_hours))
+
+    return [
+        dict(key="period", label=tr("hourly.card.period"),
+             sub=tr("hourly.card.period_sub", hours=tr.integer(hourly.steps)),
+             value=f"{hourly.start.strftime(shown)} – {hourly.index[-1].strftime(shown)}"),
+        dict(key="energy", label=tr("hourly.card.energy"), value=f"{tr.integer(int(round(hourly.energy_kwh)))} kWh",
+             sub=tr("hourly.card.energy_sub", energy=tr.integer(int(round(hourly.profile_energy_kwh))))),
+        dict(key="peak", label=tr("hourly.card.peak"), value=kw(hourly.peak_hourly_kw),
+             sub=tr("hourly.card.peak_sub", step=StepText(hourly.step_minutes).render(tr),
+                    peak=kw(hourly.peak_step_kw))),
+        dict(key="repaired", label=tr("hourly.card.repaired"), sub=repaired,
+             value=f"{tr.integer(hourly.repaired_hours)} ({tr.number(round(100 * hourly.repaired_share, 1))} %)"),
+    ]

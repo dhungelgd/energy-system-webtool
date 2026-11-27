@@ -297,3 +297,56 @@ def test_the_rows_of_the_columns_are_in_german():
     rows = column_rows(a_file_with_columns(), "strom_hoch_kwh", DE)
 
     assert rows[0]["kind"] == "nicht erkannt" and rows[1]["kind"] == "PV-Anlage" and rows[3]["note"] == "wird ausgewertet"
+
+
+# ---------------------------------------------------------------------------
+# the hourly profile for the optimization
+# ---------------------------------------------------------------------------
+
+def make_hourly(positions=(), freq="15min"):
+    from backend.hourly_profile import hourly_profile
+
+    series, step = week(freq, days=21, spike=False)
+    values = series.copy()
+    if positions:
+        values.iloc[[position * (4 if freq == "15min" else 1) for position in positions]] = np.nan
+
+    return hourly_profile(analyze(values, step))
+
+
+def test_the_cards_of_the_hourly_profile_say_the_period_the_energy_the_highest_hour_and_the_repaired_hours():
+    from frontend_nicegui.analysis_view import prepare_items
+
+    items = {item["key"]: item for item in prepare_items(make_hourly(), EN)}
+
+    assert list(items) == ["period", "energy", "peak", "repaired"]
+    assert items["period"]["value"] == "2023-02-06 – 2023-02-26" and items["period"]["sub"] == "504 hours"
+    assert items["energy"]["value"] == "19,680 kWh" and items["energy"]["sub"] == "In the file for these days: 19,680 kWh"
+    assert items["peak"]["value"] == "100 kW" and items["peak"]["sub"] == "Highest value of the file (15 minutes): 100 kW"
+    assert items["repaired"]["value"] == "0 (0 %)" and items["repaired"]["sub"] == "No gaps"
+
+
+def test_the_cards_count_the_repaired_hours_by_kind_with_the_longest_gap_and_the_energy_that_was_made_up():
+    from frontend_nicegui.analysis_view import prepare_items
+
+    items = {item["key"]: item for item in prepare_items(make_hourly([34, 200, 201, 202, 203]), EN)}       # 1 + 4 hours, 15-minute steps
+
+    assert items["repaired"]["value"] == "5 (1 %)" and items["repaired"]["sub"] == "1 by a straight line, 4 by the typical value, longest gap 4 h"
+    assert items["energy"]["value"] != items["energy"]["sub"].split(": ")[1].replace("kWh", "").strip() + " kWh"        # more than in the file
+
+
+def test_the_cards_of_the_hourly_profile_are_in_german():
+    from frontend_nicegui.analysis_view import prepare_items
+
+    items = {item["key"]: item for item in prepare_items(make_hourly([34]), DE)}
+
+    assert items["period"]["value"] == "06.02.2023 – 26.02.2023" and items["period"]["sub"] == "504 Stunden"
+    assert items["energy"]["value"] == "19.680 kWh" and items["peak"]["sub"] == "Höchster Wert der Datei (15 Minuten): 100 kW"
+    assert items["repaired"]["sub"] == "1 mit einer Geraden, 0 mit dem typischen Wert, längste Lücke 1 h"
+
+
+def test_every_verdict_has_a_text_and_an_icon():
+    from frontend_nicegui.analysis_view import VERDICT_ICONS, VERDICT_TEXTS
+
+    assert set(VERDICT_TEXTS) == set(VERDICT_ICONS) == {"fine", "repaired"}
+    assert all(EN(key) != key and DE(key) != key for key in VERDICT_TEXTS.values())

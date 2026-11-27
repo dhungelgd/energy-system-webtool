@@ -66,6 +66,9 @@ class BulkSession:
                                                             # such a demand holds kW ("absolute"), not shares of the annual demand
                                                             # (only "demand" today: the block of that name holds the type)
         self.absolute_set = False                           # the last apply put a demand to "absolute" (the card says so)
+        self.annual = {}                                    # component key -> the annual energy in kWh that the visitor gave for a
+                                                            # normalized profile (shares) on the load profile page
+        self.annual_set = False                             # the last apply filled in the annual demand of a demand (the card says so)
 
     # ----- the file ----------------------------------------------------------
 
@@ -251,7 +254,7 @@ class BulkSession:
         """Give each assigned component its series, except those that have it already from this file. Returns the keys
         of the components that got one now."""
 
-        self.absolute_set = False
+        self.absolute_set = self.annual_set = False
         for component in components:  # before the series are made: its type decides how the steps of an hour are put together
             key = component.template
             if (key in self.measured and self.mapping.get(key) is not None
@@ -266,5 +269,12 @@ class BulkSession:
                 draft.set_series(key, data)
                 self.applied[key] = (self.mapping[key], self.choices(draft))
                 done.append(key)
+                demand = next(component for component in components if component.template == key)
+                if (key in self.annual and self.mapping[key] == self.preferred.get(
+                        key)  # only when the series is taken over now:
+                        and demand.blocks[key].get("profile_type",
+                                                   "annual_share") == "annual_share"):  # a later edit of the visitor stays
+                    demand.blocks[key]["annual_demand"] = self.annual[key]
+                    self.annual_set = True
 
         return done

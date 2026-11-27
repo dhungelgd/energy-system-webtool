@@ -307,3 +307,86 @@ async def test_there_is_no_note_for_a_file_that_was_uploaded_in_the_card_itself(
     await settle()
 
     assert exists(user, "series-bulk-done") and not exists(user, "series-bulk-absolute")
+
+
+# ---------------------------------------------------------------------------
+# a normalized profile stays normalized
+# ---------------------------------------------------------------------------
+
+def a_shares_page_file(days=3):
+    hours = days * 24
+    lines = ["time,anteil"] + [f"2026-01-{day + 1:02d} {hour:02d}:00,{(1 + hour % 4) / (hours * 2.5)}" for day in range(days) for hour in range(24)]
+
+    return ("\n".join(lines) + "\n").encode()
+
+
+async def analysed_shares(user: User):
+    await to_profile(user)
+    await upload(user, a_shares_page_file(), "normiert.csv")
+    assert exists(user, "profile-ask-energy")
+    field(user, "profile-ask-energy").set_value(7200)
+    await apply(user)
+    assert exists(user, "analysis-kpis")
+
+
+async def test_a_normalized_profile_from_the_file_row_stays_shares_and_gets_the_annual_demand_that_was_given(user: User):
+    await analysed_shares(user)
+    await link(user)
+    user.find(marker="series-bulk-add-components").click()
+    await settle()
+
+    user.find(marker="series-bulk-use").click()
+    await settle()
+
+    assert field(user, "series-bulk-annual").text == (
+        "The annual demand of the electricity demand was set to 7,200 kWh, the energy that you gave for the normalized profile on the "
+        "load profile page. You can change it in the demand.")
+    assert not exists(user, "series-bulk-absolute")
+
+
+async def test_a_normalized_profile_from_the_tab_for_the_optimization_stays_shares_too_and_the_tab_says_so(user: User):
+    await analysed_shares(user)
+    field(user, "analysis-tabs").set_value("prepare")
+    await settle()
+    assert "This is a normalized profile." in field(user, "prepare-shares").text
+
+    user.find(marker="prepare-use").click()
+    await wait_until(lambda: field(user, "area-bar").value == "optimization")
+    await settle()
+    user.find(marker="series-bulk-add-components").click()
+    await settle()
+    user.find(marker="series-bulk-use").click()
+    await settle()
+
+    assert "7,200 kWh" in field(user, "series-bulk-annual").text and not exists(user, "series-bulk-absolute")
+
+
+async def test_a_measured_profile_from_the_tab_for_the_optimization_still_becomes_kw_and_has_no_note_about_shares(user: User):
+    await loaded(user)
+    field(user, "analysis-tabs").set_value("prepare")
+    await settle()
+    assert not exists(user, "prepare-shares")
+
+    user.find(marker="prepare-use").click()
+    await wait_until(lambda: field(user, "area-bar").value == "optimization")
+    await settle()
+    user.find(marker="series-bulk-add-components").click()
+    await settle()
+    user.find(marker="series-bulk-use").click()
+    await settle()
+
+    assert exists(user, "series-bulk-absolute") and not exists(user, "series-bulk-annual")
+
+
+async def test_the_note_about_the_annual_demand_is_in_german_for_a_german_page(user: User):
+    await to_profile(user, "?area=profile&lang=de")
+    await upload(user, a_shares_page_file(), "normiert.csv")
+    field(user, "profile-ask-energy").set_value(7200)
+    await apply(user)
+    await link(user)
+    user.find(marker="series-bulk-add-components").click()
+    await settle()
+    user.find(marker="series-bulk-use").click()
+    await settle()
+
+    assert field(user, "series-bulk-annual").text.startswith("Der Jahresverbrauch des Strombedarfs wurde auf 7.200 kWh gesetzt")

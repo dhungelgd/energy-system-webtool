@@ -10,6 +10,7 @@ easy to test.
 from dataclasses import replace
 
 from backend.holidays_de import DEFAULT_STATE
+from backend.hourly_profile import HourlyError, hourly_profile
 from backend.load_analysis import AnalysisOptions, analyze, default_year, years_of
 from backend.load_profile import ProfileFileError, ProfileOptions, read_load_profile, sheet_overview
 from backend.timeseries_import import TimeSeriesFileError
@@ -38,6 +39,7 @@ class ProfileSession:
         self.failed = False             # the reading broke in a way that was not foreseen (it is logged by the page)
         self.analysis = None            # the LoadAnalysis of the profile (None while there is none)
         self.analysis_failed = False    # the profile is ready but cannot be analysed (no value in the chosen period)
+        self._prepared = None           # the hourly profile of the analysis, or the HourlyError (worked out when it is asked for)
         self.analysis_choices = {}      # state, catholic_municipality and year (the year is there once the profile is ready)
 
     @property
@@ -115,6 +117,22 @@ class ProfileSession:
 
         return self.sheet_info
 
+    # ----- the hourly profile for the optimization ---------------------------
+
+    def prepared(self):
+        """The hourly profile of the analysed period (an HourlyProfile), or the HourlyError that says why it cannot be made;
+        None if there is no analysis. It is worked out once for each analysis."""
+
+        if self.analysis is None:
+            return None
+        if self._prepared is None:
+            try:
+                self._prepared = hourly_profile(self.analysis)
+            except HourlyError as error:
+                self._prepared = error
+
+        return self._prepared
+
     # ----- the analysis ------------------------------------------------------
 
     def analysis_options(self):
@@ -150,7 +168,7 @@ class ProfileSession:
     def analyse(self):
         """Analyse the profile that was read, for the choices made. Without a profile that is ready there is no analysis."""
 
-        self.analysis, self.analysis_failed = None, False
+        self.analysis, self.analysis_failed, self._prepared = None, False, None
         if not self.ready:
             return
 

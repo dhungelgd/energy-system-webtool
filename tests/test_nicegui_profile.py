@@ -1286,3 +1286,157 @@ async def test_the_contents_are_in_german_for_a_german_page(user: User):
     assert [column["label"] for column in field(user, "profile-columns").columns] == ["Spalte", "Werte", "Sieht aus wie", "Hinweis"]
     assert field(user, "profile-columns").rows[0]["note"] == german("profile.sheets.current") == "wird ausgewertet"
     assert any(line.startswith("Vorschau:") for line in texts(user, "profile-contents"))
+
+
+# ---------------------------------------------------------------------------
+# the hourly profile for the optimization
+# ---------------------------------------------------------------------------
+
+def without_hours(content, hours):
+    """The file without the lines of some hours (a gap in the profile): `hours` are texts like '06.02.2024 10'."""
+
+    lines = content.decode("utf-8").splitlines()
+
+    return ("\n".join(line for line in lines if not any(line.startswith(hour + ":") for hour in hours)) + "\n").encode("utf-8")
+
+
+async def open_prepare(user: User):
+    field(user, "analysis-tabs").set_value("prepare")
+    await settle()
+
+
+async def area_is(user: User, key):
+    for _ in range(50):
+        if field(user, "area-bar").value == key:
+            break
+        await asyncio.sleep(0.2)
+    await settle()
+
+
+async def test_the_hourly_profile_has_its_own_tab_after_the_peaks_that_is_built_only_when_it_is_opened(user: User):
+    await loaded(user)
+
+    assert [field(user, f"analysis-tab-{name}").props["label"] for name in ("overview", "patterns", "peaks", "prepare", "quality")] == [
+        "Overview", "Usage patterns", "Peaks", "For the optimization", "Data quality"]
+    assert not exists(user, "prepare-intro")
+
+    await open_prepare(user)
+
+    assert exists(user, "prepare-intro") and exists(user, "prepare-verdict") and exists(user, "prepare-cards")
+
+
+async def test_the_hourly_profile_of_a_file_without_gaps_is_fine_and_says_its_period_energy_and_both_peaks(user: User):
+    await loaded(user)
+    await open_prepare(user)
+
+    assert texts(user, "prepare-verdict") == ["Fine: the profile can be used as it is."]
+    assert texts(user, "prepare-card-period") == ["Period", "2024-02-05 – 2024-02-25", "504 hours"]
+    assert texts(user, "prepare-card-energy") == ["Energy", "15,363 kWh", "In the file for these days: 15,363 kWh"]
+    assert texts(user, "prepare-card-peak")[0] == "Highest hour" and "Highest value of the file (15 minutes): 43.7 kW" in texts(user, "prepare-card-peak")[2]
+    assert texts(user, "prepare-card-repaired") == ["Repaired hours", "0 (0 %)", "No gaps"]
+    assert not exists(user, "prepare-clock") and len(field(user, "analysis-prepare").figure["data"]) == 1
+
+
+async def test_repaired_hours_are_counted_marked_in_the_chart_and_shown_as_repaired(user: User):
+    content, _ = a_file(**THREE_WEEKS)
+    gappy = without_hours(content, [f"{day:02d}.02.2024 10" for day in range(6, 18)])                    # 12 hours, one by one: 2.4 %
+    await loaded(user, gappy)
+    await open_prepare(user)
+
+    assert texts(user, "prepare-verdict") == ["Usable: some hours were repaired (see the figures and the chart)."]
+    assert texts(user, "prepare-card-repaired")[1] == "12 (2.4 %)" and texts(user, "prepare-card-repaired")[2].startswith("12 by a straight line, 0 by the typical value")
+    traces = field(user, "analysis-prepare").figure["data"]
+    assert [trace["name"] for trace in traces] == ["Hourly mean", "Repaired hours"] and len(traces[1]["x"]) == 12
+
+
+async def test_a_gap_of_four_hours_is_filled_with_the_typical_value_and_counted_so(user: User):
+    content, _ = a_file(**THREE_WEEKS)
+    gappy = without_hours(content, [f"14.02.2024 {hour:02d}" for hour in (8, 9, 10, 11)])
+    await loaded(user, gappy)
+    await open_prepare(user)
+
+    assert texts(user, "prepare-card-repaired") == [
+        "Repaired hours", "4 (0.8 %)", "0 by a straight line, 4 by the typical value, longest gap 4 h"]
+    assert texts(user, "prepare-verdict") == ["Fine: the profile can be used as it is."]                 # up to 2 % is fine
+
+
+async def test_a_profile_that_cannot_be_made_hourly_says_why_and_has_no_buttons(user: User):
+    text, _ = two_years()
+    await loaded(user, text.encode())
+    field(user, "analysis-year").set_value("all")
+    await settle()
+    await reading_done(user)
+
+    await open_prepare(user)
+
+    assert field(user, "prepare-error").text == "The period has 17520 hours, but the optimization takes 8784 at most. Choose one year in the settings above."
+    assert "Not usable as it is." in texts(user, "prepare-refused") and exists(user, "prepare-intro")
+    assert not exists(user, "prepare-use") and not exists(user, "prepare-download") and not exists(user, "prepare-verdict")
+
+
+async def test_choosing_a_year_after_a_refusal_makes_the_hourly_profile(user: User):
+    text, _ = two_years()
+    await loaded(user, text.encode())
+    field(user, "analysis-year").set_value("all")
+    await settle()
+    await reading_done(user)
+    await open_prepare(user)
+    assert exists(user, "prepare-refused")
+
+    field(user, "analysis-year").set_value("2022")
+    await settle()
+    await reading_done(user)
+
+    assert exists(user, "prepare-verdict") and not exists(user, "prepare-refused")
+    assert texts(user, "prepare-card-period")[2] == "8,760 hours" and field(user, "analysis-tabs").value == "prepare"
+
+
+async def test_the_hourly_profile_goes_to_the_card_of_the_optimization_as_the_demand_in_kw(user: User):
+    await loaded(user)
+    await open_prepare(user)
+
+    user.find(marker="prepare-use").click()
+    await area_is(user, "optimization")
+
+    assert exists(user, "series-bulk-prepare") and "Lastgang_hourly.csv" in texts(user, "series-bulk-prepare")[0]
+    user.find(marker="series-bulk-add-components").click()
+    await settle()
+    assert field(user, "series-bulk-map-demand").value == "load_kw"
+    user.find(marker="series-bulk-use").click()
+    await settle()
+    assert exists(user, "series-bulk-absolute")
+
+
+async def test_the_hourly_profile_can_be_downloaded_with_the_flags_of_the_repaired_hours(user: User, monkeypatch):
+    from nicegui import ui
+
+    content, _ = a_file(**THREE_WEEKS)
+    await loaded(user, without_hours(content, ["06.02.2024 10"]))
+    await open_prepare(user)
+    calls = []                                                  # after the page is open: NiceGUI puts its own stand-in there when it opens
+    monkeypatch.setattr(ui.download, "content", lambda content, filename=None, media_type="": calls.append((content, filename, media_type)))
+
+    user.find(marker="prepare-download").click()
+    await settle()
+
+    data, filename, media_type = calls[0]
+    lines = data.decode("utf-8").splitlines()
+    assert filename == "Lastgang_hourly.csv" and media_type == "text/csv" and lines[0] == "time,load_kw,repaired" and len(lines) == 505
+    assert lines[1 + 24 + 10].endswith(",1") and lines[1 + 24 + 11].endswith(",0")        # the 6th of February 10:00 was repaired, 11:00 was not
+
+
+async def test_the_hourly_tab_is_in_german_for_a_german_page(user: User, monkeypatch):
+    from nicegui import ui
+
+    await loaded(user, query="?area=profile&lang=de")
+    assert field(user, "analysis-tab-prepare").props["label"] == "Für die Optimierung"
+
+    await open_prepare(user)
+    calls = []
+    monkeypatch.setattr(ui.download, "content", lambda content, filename=None, media_type="": calls.append((content, filename, media_type)))
+    user.find(marker="prepare-download").click()
+    await settle()
+
+    assert texts(user, "prepare-verdict") == ["In Ordnung: das Profil kann so benutzt werden."]
+    assert texts(user, "prepare-card-period")[2] == "504 Stunden" and calls[0][1] == "Lastgang_stunden.csv"
+    assert texts(user, "prepare-intro")[1].startswith("Die Optimierung rechnet mit Stundenwerten.")

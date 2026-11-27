@@ -299,3 +299,160 @@ def test_another_component_keeps_its_type_when_the_demand_becomes_absolute():
 
     assert demand_type(draft) == "absolute"
     assert draft.component("heat_demand").blocks["demand"].get("profile_type", "annual_share") == "annual_share"
+
+
+# ---------------------------------------------------------------------------
+# the hourly profile of a load profile goes to the card of the files
+# ---------------------------------------------------------------------------
+
+def hourly_of_a_week_in_quarter_hours():
+    from backend.hourly_profile import hourly_profile
+    from backend.load_analysis import analyze
+    from tests.test_load_analysis import week
+
+    return hourly_profile(analyze(*week("15min", spike=False)))
+
+
+def test_the_hourly_profile_is_a_file_in_memory_with_its_column_as_the_demand_that_the_card_suggests():
+    from frontend_nicegui.shared_file import bulk_from_hourly
+
+    hourly = hourly_of_a_week_in_quarter_hours()
+
+    bulk = bulk_from_hourly(hourly, "lastgang_hourly.csv")
+
+    assert bulk.filename == "lastgang_hourly.csv" and bulk.readable and bulk.columns() == ["load_kw"]
+    assert bulk.preferred == {"demand": "load_kw"} and bulk.measured == {"demand"}
+    assert bulk.master.table.time.step_minutes == 60 and bulk.master.table.time.rows == 168
+
+
+def test_the_card_takes_the_hourly_profile_over_as_an_absolute_demand_with_the_energy_of_the_profile():
+    from frontend_nicegui.shared_file import bulk_from_hourly
+
+    hourly = hourly_of_a_week_in_quarter_hours()
+    bulk, draft = bulk_from_hourly(hourly, "x.csv"), a_draft_with_a_demand()
+    draft.steps = 168
+    components = BulkSession.components_with_series(draft)
+    bulk.update(components)
+
+    done = bulk.apply(draft, components)
+
+    assert done == ["demand"] and demand_type(draft) == "absolute" and bulk.absolute_set is True
+    assert sum(draft.series_of("demand").values) == pytest.approx(hourly.energy_kwh) == pytest.approx(6560.0)
+
+
+# ---------------------------------------------------------------------------
+# a normalized profile (shares) stays normalized when it goes into the optimization
+# ---------------------------------------------------------------------------
+
+def a_shares_file(days=3):
+    hours = days * 24
+    lines = ["time,anteil"] + [f"2026-01-{day + 1:02d} {hour:02d}:00,{(1 + hour % 4) / (hours * 2.5)}" for day in range(days) for hour in range(24)]
+
+    return ("\n".join(lines) + "\n").encode()
+
+
+def shares_profile(energy=7200.0):
+    session = ProfileSession(a_shares_file(), "normiert.csv")
+    session.decide(energy_kwh=energy)
+    session.read()
+
+    return session
+
+
+def test_a_normalized_profile_taken_over_from_the_file_keeps_its_type_and_gets_the_annual_demand_that_was_given():
+    profile = shares_profile()
+    assert profile.ready and profile.profile.unit == "share"
+    bulk, draft = bulk_from_profile(profile), ScenarioDraft(steps=72)
+    draft.set("demand", True)
+    components = BulkSession.components_with_series(draft)
+    bulk.update(components)
+
+    done = bulk.apply(draft, components)
+
+    blocks = draft.component("demand").blocks["demand"]
+    assert done == ["demand"] and blocks.get("profile_type", "annual_share") == "annual_share" and blocks["annual_demand"] == 7200.0
+    assert bulk.annual == {"demand": 7200.0} and bulk.measured == set() and bulk.annual_set is True and bulk.absolute_set is False
+    assert sum(draft.series_of("demand").values) == pytest.approx(1.0)
+    assert sum(value * 7200.0 for value in draft.series_of("demand").values) == pytest.approx(profile.profile.energy_kwh())
+
+
+def test_the_annual_demand_that_the_visitor_changes_afterwards_stays_when_the_same_file_is_taken_over_again():
+    profile = shares_profile()
+    bulk, draft = bulk_from_profile(profile), ScenarioDraft(steps=72)
+    draft.set("demand", True)
+    components = BulkSession.components_with_series(draft)
+    bulk.update(components)
+    bulk.apply(draft, components)
+    draft.component("demand").blocks["demand"]["annual_demand"] = 12345.0
+
+    again = bulk.apply(draft, components)
+
+    assert again == [] and draft.component("demand").blocks["demand"]["annual_demand"] == 12345.0 and bulk.annual_set is False
+
+
+def test_nothing_is_filled_in_for_a_measured_profile_for_another_column_or_for_a_demand_that_holds_kw_already():
+    measured = bulk_from_profile(ready(several_columns("kw"), value_column="strom_hoch_kw"))
+    assert measured.annual == {}
+
+    profile = shares_profile()
+    draft_kw = a_draft_with_a_demand("absolute")
+    draft_kw.steps = 72
+    bulk = bulk_from_profile(profile)
+    components = BulkSession.components_with_series(draft_kw)
+    bulk.update(components)
+    bulk.apply(draft_kw, components)
+    assert bulk.annual_set is False and demand_type(draft_kw) == "absolute"
+
+    other = bulk_from_profile(profile)
+    draft = ScenarioDraft(steps=72)
+    draft.set("demand", True)
+    components = BulkSession.components_with_series(draft)
+    other.update(components)
+    other.mapping["demand"] = None
+    assert other.apply(draft, components) == [] and other.annual_set is False
+
+
+def test_the_hourly_profile_of_a_normalized_profile_goes_back_in_as_shares_with_the_energy_as_the_annual_demand():
+    from frontend_nicegui.shared_file import bulk_from_hourly
+
+    profile = shares_profile()
+    hourly = profile.prepared()
+    bulk, draft = bulk_from_hourly(hourly, "normiert_hourly.csv", shares=True), ScenarioDraft(steps=72)
+    draft.set("demand", True)
+    components = BulkSession.components_with_series(draft)
+    bulk.update(components)
+
+    done = bulk.apply(draft, components)
+
+    blocks = draft.component("demand").blocks["demand"]
+    assert bulk.columns() == ["load_share"] and bulk.preferred == {"demand": "load_share"} and bulk.measured == set()
+    assert done == ["demand"] and blocks.get("profile_type", "annual_share") == "annual_share" and blocks["annual_demand"] == pytest.approx(7200.0)
+    assert sum(draft.series_of("demand").values) == pytest.approx(1.0)
+    assert [value * blocks["annual_demand"] for value in draft.series_of("demand").values] == pytest.approx(hourly.values, abs=1e-3)
+
+
+def test_the_hourly_profile_of_a_measured_profile_is_not_turned_into_shares():
+    from frontend_nicegui.shared_file import bulk_from_hourly
+
+    bulk = bulk_from_hourly(hourly_of_a_week_in_quarter_hours(), "x.csv", shares=False)
+
+    assert bulk.columns() == ["load_kw"] and bulk.measured == {"demand"} and bulk.annual == {}
+
+
+def test_the_annual_demand_is_not_filled_in_when_the_visitor_took_another_column_for_the_demand():
+    hours = 72
+    lines = ["time,anteil,weiter"] + [f"2026-01-{day + 1:02d} {hour:02d}:00,{(1 + hour % 4) / (hours * 2.5)},{(1 + hour % 3) / (hours * 2)}" for day in range(3) for hour in range(24)]
+    profile = ProfileSession(("\n".join(lines) + "\n").encode(), "zwei.csv")
+    profile.decide(value_column="anteil", energy_kwh=7200.0)
+    profile.read()
+    bulk, draft = bulk_from_profile(profile), ScenarioDraft(steps=72)
+    draft.set("demand", True)
+    components = BulkSession.components_with_series(draft)
+    bulk.update(components)
+    assert bulk.mapping["demand"] == "anteil"
+    bulk.choose("demand", "weiter")
+    bulk.update(components)
+
+    done = bulk.apply(draft, components)
+
+    assert done == ["demand"] and bulk.annual_set is False and draft.component("demand").blocks["demand"]["annual_demand"] != 7200.0
