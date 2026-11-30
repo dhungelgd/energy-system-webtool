@@ -353,6 +353,16 @@ BLOCKS = {
                     help="The share of the stored energy that is lost every hour.",
                 ),
                 FieldSpec(
+                    key="min_level", label="Minimum charge level", kind="number",
+                    unit="% of the capacity", minimum=0, maximum=100, step=5,
+                    help="The storage is never emptied below this level, for example to keep a reserve. Leave empty for 0 %.",
+                ),
+                FieldSpec(
+                    key="max_level", label="Maximum charge level", kind="number",
+                    unit="% of the capacity", minimum=0, maximum=100, step=5,
+                    help="The storage is never filled above this level. Leave empty for 100 %.",
+                ),
+                FieldSpec(
                     key="initial_level", label="Initial charge level", kind="number",
                     unit="% of the capacity", minimum=0, maximum=100, step=5,
                     help="The charge level at the start. Leave empty to not fix it.",

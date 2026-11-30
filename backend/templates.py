@@ -77,6 +77,9 @@ def storage_links():
         Link(block="storage", field="efficiency_charge", v1_key="efficiency_charge", percent=True),
         Link(block="storage", field="efficiency_discharge", v1_key="efficiency_discharge", percent=True),
         Link(block="storage", field="loss_rate", v1_key="loss_rate", percent=True),
+        Link(block="storage", field="min_level", v1_key="min_level", percent=True),
+        Link(block="storage", field="max_level", v1_key="max_level", percent=True),
+        Link(block="storage", field="initial_level", v1_key="initial_level", percent=True),
     )
 
 

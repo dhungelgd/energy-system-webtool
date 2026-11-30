@@ -60,7 +60,7 @@ def test_every_percentage_is_stored_as_a_percentage_between_0_and_100():
 
     assert {f.key for _, f in percent_fields} >= {
         "opex", "interest_rate", "efficiency_charge", "efficiency_discharge",
-        "loss_rate", "initial_level", "minimum_load",
+        "loss_rate", "min_level", "max_level", "initial_level", "minimum_load",
     }
     for name, field in percent_fields:
         assert field.minimum == 0 and field.maximum == 100, f"{name}.{field.key}"
@@ -75,6 +75,10 @@ def test_every_percentage_is_stored_as_a_percentage_between_0_and_100():
     ("storage", {"efficiency_discharge": -1}, "Discharging efficiency must be at least 0 %"),
     ("storage", {"loss_rate": 101}, "Self-discharge must be at most 100 % per hour"),
     ("storage", {"initial_level": 120}, "Initial charge level must be at most 100 % of the capacity"),
+    ("storage", {"min_level": 120}, "Minimum charge level must be at most 100 % of the capacity"),
+    ("storage", {"min_level": -5}, "Minimum charge level must be at least 0 % of the capacity"),
+    ("storage", {"max_level": 101}, "Maximum charge level must be at most 100 % of the capacity"),
+    ("storage", {"max_level": -1}, "Maximum charge level must be at least 0 % of the capacity"),
     ("storage", {"c_rate": -0.5}, "Charge and discharge power must be at least 0"),
     ("on_off", {"minimum_load": 150}, "Minimum load must be at most 100 % of the size"),
     ("on_off", {"startup_cost": -5}, "Start-up cost must be at least 0 € per start"),
@@ -94,7 +98,7 @@ def test_values_outside_the_range_are_named(block, values, text):
 
 def test_good_settings_have_no_problems():
     assert problems("storage", {"c_rate": 0.5, "efficiency_charge": 95, "efficiency_discharge": 95,
-                                "loss_rate": 0.1, "initial_level": 50}) == []
+                                "loss_rate": 0.1, "min_level": 10, "max_level": 90, "initial_level": 50}) == []
     assert problems("capacity", {"mode": "invest", "maximum": 40, "capex": 1200, "opex": 2,
                                  "lifetime": 25, "interest_rate": 0}) == []
     assert problems("demand", {"series": "d", "profile_type": "annual_share", "annual_demand": 30000}) == []

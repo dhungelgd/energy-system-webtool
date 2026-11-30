@@ -290,7 +290,7 @@ def test_the_hydrogen_chain_reports_everything_the_engine_cannot_do():
     assert "'h2_demand' is a custom component; the engine only runs the curated components" in gaps
 
 
-def test_on_off_behaviour_and_the_initial_charge_level_are_reported():
+def test_on_off_behaviour_is_reported_and_the_initial_charge_level_is_not_any_more():
     scenario = pv_and_grid()
     scenario["components"][2]["blocks"]["on_off"] = {"minimum_load": 10.0}
 
@@ -306,7 +306,8 @@ def test_on_off_behaviour_and_the_initial_charge_level_are_reported():
         }],
     })
 
-    assert engine_gaps(battery) == ["'battery': the setting 'storage.initial_level' is not supported by the engine yet"]
+    assert engine_gaps(battery) == []  # the engine runs it now
+    assert scenario_to_v1(battery).settings["battery"]["initial_level"] == 0.5  # 50 % of the capacity, as a share
 
 
 def test_a_setting_that_does_not_belong_to_the_template_is_reported():
@@ -401,3 +402,24 @@ def test_name_time_and_solver_are_carried_over():
     assert (new.name, new.time.steps, new.solver.tee) == ("My system", 48, True)
     assert new.time.start.isoformat() == "2022-03-01T00:00:00"
     assert (back.name, back.time.steps, back.solver.tee) == ("My system", 48, True)
+
+
+def test_the_usable_range_of_a_storage_goes_to_the_engine_as_shares_of_the_capacity_and_an_empty_one_stays_empty():
+    def storage_scenario(template, **settings):
+        carrier = "electricity" if template == "battery" else "heat"
+
+        return ScenarioV2(**{
+            **pv_and_grid(),
+            "components": pv_and_grid()["components"] + [{
+                "id": template, "name": "Storage", "template": template, "kind": "storage",
+                "connections": [{"carrier": carrier, "direction": "both"}],
+                "blocks": {"capacity": {"mode": "fixed", "capacity": 10.0}, "storage": {"c_rate": 0.5, **settings}},
+            }],
+        })
+
+    both = scenario_to_v1(storage_scenario("battery", min_level=20.0, max_level=90.0, initial_level=50.0)).settings["battery"]
+    empty = scenario_to_v1(storage_scenario("battery")).settings["battery"]
+
+    assert (both["min_level"], both["max_level"], both["initial_level"]) == pytest.approx((0.2, 0.9, 0.5))
+    assert empty.get("min_level") is None and empty.get("max_level") is None and empty.get("initial_level") is None
+    assert engine_gaps(storage_scenario("battery", min_level=20.0, max_level=90.0)) == []

@@ -650,7 +650,12 @@ async def test_the_battery_is_measured_in_kwh_and_has_its_storage_settings(user:
     assert field(user, "field-battery-storage-c_rate").value == 0.5
     assert field(user, "field-battery-storage-c_rate").props["suffix"] == "times the capacity per hour"
     assert field(user, CHARGE).value == 95 and field(user, "field-battery-storage-loss_rate").props["suffix"] == "% per hour"
-    assert not exists(user, "field-battery-storage-initial_level")             # the engine ignores it
+    assert exists(user, "field-battery-storage-initial_level") and field(user,
+                                                                         "field-battery-storage-initial_level").value is None
+    assert field(user, "field-battery-storage-initial_level").props["suffix"] == "% of the capacity"
+    for name, label in (("min_level", "Minimum charge level"), ("max_level", "Maximum charge level")):
+        assert exists(user, f"field-battery-storage-{name}") and field(user, f"field-battery-storage-{name}").value is None
+        assert field(user, f"field-battery-storage-{name}").props["suffix"] == "% of the capacity" and field(user, f"field-battery-storage-{name}").props["label"] == label
 
 
 async def test_the_size_of_the_battery_is_in_the_table_in_kwh_and_the_investment_is_per_kwh(user: User):

@@ -1,4 +1,4 @@
-from backend.findings import ComponentRef, Finding, coded  # noqa: F401 - Finding is re-exported
+from backend.findings import ComponentRef, Finding, Fixed, coded  # noqa: F401 - Finding is re-exported
 from backend.price_units import PRICE_UNIT_FACTORS, price_series_in_eur_per_kwh
 
 # components that need a capacity (fixed mode) or cost data (invest mode)
@@ -209,6 +209,16 @@ def check_system(selected, tech_inputs=None, input_data=None, labels=None):
         c_rate = tech_inputs.get(key, {}).get("c_rate")
         if c_rate is None or c_rate <= 0:
             error("c_rate", component=ref(key))
+
+        tech = tech_inputs.get(key, {})                           # the usable range of the charge level, as shares of the capacity
+        low = 0.0 if tech.get("min_level") is None else tech["min_level"]
+        high = 1.0 if tech.get("max_level") is None else tech["max_level"]
+        start = tech.get("initial_level")
+        if low >= high:
+            error("storage_range", component=ref(key), minimum=Fixed(100 * low, 0), maximum=Fixed(100 * high, 0))
+        elif start is not None and not low <= start <= high:
+            error("initial_level_outside", component=ref(key), start=Fixed(100 * start, 0),
+                  minimum=Fixed(100 * low, 0), maximum=Fixed(100 * high, 0))
 
     if "chp" in chosen:
         chp = tech_inputs.get("chp", {})

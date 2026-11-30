@@ -141,3 +141,50 @@ def test_valid_c_rate_gives_no_error():
         ["demand", "grid", "battery"], tech, electricity_demand=[1.0] * HOURS
     )
     assert errors(findings) == []
+
+
+# ---- the usable range of a storage ------------------------------------------------
+
+def storage_findings(key="battery", **levels):
+    tech = {**GRID, key: {"mode": "fixed", "capacity": 10, "c_rate": 0.5, **levels}}
+    selected = ["demand", "grid", key] if key == "battery" else ["demand", "heat_demand", "grid", "gas_import", key]
+    findings = run_check(selected, tech, electricity_demand=[1.0] * HOURS, heat_demand=[1.0] * HOURS)
+
+    return [finding for finding in findings if finding.code in ("storage_range", "initial_level_outside")]
+
+
+def test_a_minimum_level_that_is_not_below_the_maximum_level_is_an_error_with_both_levels_named():
+    below = storage_findings(min_level=0.6, max_level=0.5)
+    equal = storage_findings(min_level=0.5, max_level=0.5)
+
+    assert [(f.level, f.code, f.message) for f in below] == [
+        ("error", "storage_range", "battery: the minimum charge level (60 %) must be lower than the maximum charge level (50 %).")]
+    assert [f.message for f in equal] == ["battery: the minimum charge level (50 %) must be lower than the maximum charge level (50 %)."]
+
+
+def test_an_initial_level_outside_the_range_is_an_error_whether_it_is_above_or_below_and_does_not_crash_the_check():
+    above = storage_findings(min_level=0.2, max_level=0.8, initial_level=0.9)
+    below = storage_findings(min_level=0.2, max_level=0.8, initial_level=0.1)
+
+    assert [(f.level, f.code) for f in above + below] == [("error", "initial_level_outside")] * 2
+    assert above[0].message == "battery: the initial charge level (90 %) must lie between the minimum (20 %) and the maximum (80 %)."
+    assert below[0].message == "battery: the initial charge level (10 %) must lie between the minimum (20 %) and the maximum (80 %)."
+
+
+def test_a_start_level_inside_the_range_and_a_range_that_is_not_given_are_fine_and_the_limits_themselves_are_inside():
+    assert storage_findings(min_level=0.2, max_level=0.8, initial_level=0.5) == []
+    assert storage_findings(min_level=0.2, max_level=0.8, initial_level=0.2) == [] and storage_findings(min_level=0.2, max_level=0.8, initial_level=0.8) == []
+    assert storage_findings() == [] and storage_findings(initial_level=0.5) == []
+    assert storage_findings(min_level=0.3) == [] and storage_findings(max_level=0.7) == []                 # a missing limit is 0 % or 100 %
+    assert storage_findings(min_level=0.3, initial_level=0.1) != [] and storage_findings(max_level=0.7, initial_level=0.9) != []
+
+
+def test_the_heat_storage_has_the_same_checks_as_the_battery_and_the_check_speaks_german_too():
+    from backend.findings import finding_text
+    from backend.i18n import Translator
+
+    found = storage_findings("heat_storage", min_level=0.6, max_level=0.5) + storage_findings("heat_storage", min_level=0.2, max_level=0.8, initial_level=0.9)
+
+    assert [f.code for f in found] == ["storage_range", "initial_level_outside"]
+    assert finding_text(found[0], Translator("de")) == "Wärmespeicher: der minimale Ladestand (60 %) muss niedriger sein als der maximale Ladestand (50 %)."
+    assert finding_text(found[1], Translator("de")) == "Wärmespeicher: der Anfangsladestand (90 %) muss zwischen dem Minimum (20 %) und dem Maximum (80 %) liegen."

@@ -102,7 +102,10 @@ def battery_config(tech_inputs=None, **kwargs):
         "lifetime": bat.get("lifetime"),
         "interest_rate": bat.get("interest_rate"),
         "efficiency_charge": bat.get("efficiency_charge"),
-        "efficiency_discharge": bat.get("efficiency_discharge")
+        "efficiency_discharge": bat.get("efficiency_discharge"),
+        "min_level": bat.get("min_level"),
+        "max_level": bat.get("max_level"),
+        "initial_level": bat.get("initial_level"),
     }
 
 def heat_storage_config(tech_inputs=None, **kwargs):
@@ -123,7 +126,10 @@ def heat_storage_config(tech_inputs=None, **kwargs):
         "lifetime": hs.get("lifetime"),
         "interest_rate": hs.get("interest_rate"),
         "efficiency_charge": hs.get("efficiency_charge"),
-        "efficiency_discharge": hs.get("efficiency_discharge")
+        "efficiency_discharge": hs.get("efficiency_discharge"),
+        "min_level": hs.get("min_level"),
+        "max_level": hs.get("max_level"),
+        "initial_level": hs.get("initial_level"),
     }
 
 def gas_import_config(tech_inputs=None, input_data=None, **kwargs):

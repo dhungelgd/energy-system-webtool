@@ -375,6 +375,12 @@ def add_storage(es, buses, cfg, label):
         flow_out = solph.Flow(nominal_capacity=capacity * c_rate)
         relations = {}
 
+    levels = {}                                                     # the usable range, as shares of the capacity; not given: 0 and 1
+    if cfg.get("min_level") is not None:
+        levels["min_storage_level"] = cfg["min_level"]
+    if cfg.get("max_level") is not None:
+        levels["max_storage_level"] = cfg["max_level"]
+
     es.add(
         solph.components.GenericStorage(
             label=label,
@@ -384,6 +390,8 @@ def add_storage(es, buses, cfg, label):
             loss_rate=cfg.get("loss_rate"),
             inflow_conversion_factor=cfg.get("efficiency_charge"),
             outflow_conversion_factor=cfg.get("efficiency_discharge"),
+            initial_storage_level=cfg.get("initial_level"),  # a share of the capacity; None: the model chooses
+            **levels,
             **relations,
         )
     )

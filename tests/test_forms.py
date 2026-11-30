@@ -64,8 +64,8 @@ def test_these_components_have_a_form_and_these_settings_are_in_it():
         "heating_rod": {"conversion": ("outputs.heat.efficiency",), "capacity": None},
         "chp": {"conversion": ("outputs.electricity.efficiency", "outputs.heat.efficiency"), "capacity": None},
         "heat_pump": {"conversion": ("outputs.heat.ratio",), "capacity": None},
-        "battery": {"storage": ("c_rate", "efficiency_charge", "efficiency_discharge", "loss_rate"), "capacity": None},
-        "heat_storage": {"storage": ("c_rate", "efficiency_charge", "efficiency_discharge", "loss_rate"),
+        "battery": {"storage": ("c_rate", "efficiency_charge", "efficiency_discharge", "loss_rate", "min_level", "max_level", "initial_level"), "capacity": None},
+        "heat_storage": {"storage": ("c_rate", "efficiency_charge", "efficiency_discharge", "loss_rate", "min_level", "max_level", "initial_level"),
                          "capacity": None},
     }
 
@@ -163,7 +163,7 @@ def test_a_percentage_is_shown_as_a_percentage_from_0_to_100():
 def test_every_setting_with_a_percentage_has_the_range_0_to_100():
     percentages = [(name, f.key) for name, block in BLOCKS.items() for f in block.fields if f.unit.startswith("%")]
 
-    assert len(percentages) == 9                  # a new one should be looked at: is its range 0 to 100?
+    assert len(percentages) == 11                  # a new one should be looked at: is its range 0 to 100?
     for name, key in percentages:
         spec = spec_of(name, key)
         assert (spec.minimum, spec.maximum) == (0, 100), f"{name}.{key}"
@@ -704,15 +704,22 @@ def test_the_heat_pump_asks_for_the_cop():
     assert fields["capacity"].help == "The heat output of the heat pump."
 
 
-def test_a_storage_is_measured_in_kwh_and_has_no_initial_charge_level_in_its_form():
+def test_a_storage_is_measured_in_kwh_and_has_an_initial_charge_level_in_its_form():
     fields = fields_of("battery")
 
-    assert list(fields) == ["c_rate", "efficiency_charge", "efficiency_discharge", "loss_rate", "mode", "capacity"]
+    assert list(fields) == ["c_rate", "efficiency_charge", "efficiency_discharge", "loss_rate", "min_level", "max_level", "initial_level", "mode", "capacity"]
     assert (fields["capacity"].label, fields["capacity"].unit) == ("Installed capacity", "kWh")
     assert fields["capacity"].help == "The energy that the battery can store."
     assert fields["efficiency_charge"].value == 95.0 and fields["loss_rate"].unit == "% per hour"
     assert fields_of("heat_storage")["capacity"].help == "The heat that the heat storage can hold."
-    assert "initial_level" not in fields and "initial_level" not in fields_of("heat_storage")     # the engine ignores it
+    assert (fields["initial_level"].label, fields["initial_level"].unit, fields["initial_level"].value) == (
+        "Initial charge level", "% of the capacity", None)                                      # empty: the model chooses
+    assert fields["initial_level"].help == "The charge level at the start. Leave empty to not fix it." and "initial_level" in fields_of("heat_storage")
+    assert (fields["min_level"].label, fields["min_level"].unit, fields["min_level"].value) == ("Minimum charge level", "% of the capacity", None)
+    assert (fields["max_level"].label, fields["max_level"].unit, fields["max_level"].value) == ("Maximum charge level", "% of the capacity", None)
+    assert fields["min_level"].help == "The storage is never emptied below this level, for example to keep a reserve. Leave empty for 0 %."
+    assert fields["max_level"].help == "The storage is never filled above this level. Leave empty for 100 %."
+    assert "min_level" in fields_of("heat_storage") and "max_level" in fields_of("heat_storage")
 
 
 def test_the_investment_settings_of_a_storage_are_per_kwh():

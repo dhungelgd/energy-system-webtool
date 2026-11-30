@@ -38,7 +38,7 @@ from backend.i18n import ENGLISH, Msg
 # component template -> {block: the settings of it that the form shows (None: all of them)}
 # The settings of how a component works come first and its size after them, because the
 # size has a section of its own (Investment) that would otherwise sit between them.
-STORAGE = ("c_rate", "efficiency_charge", "efficiency_discharge", "loss_rate")      # not initial_level: the engine ignores it
+STORAGE = ("c_rate", "efficiency_charge", "efficiency_discharge", "loss_rate", "min_level", "max_level", "initial_level")
 
 FORMS = {
     "pv": {"capacity": None},
