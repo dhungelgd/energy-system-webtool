@@ -15,6 +15,8 @@ from backend.rolling_horizon import (
     PERSISTENCE,
     ROLLING,
     RULE,
+    WEEKDAY,
+    FORECASTS,
     Backtest,
     Plant,
     RollingError,
@@ -23,6 +25,7 @@ from backend.rolling_horizon import (
     backtest,
     forecast_values,
     plant_from_inputs,
+    rolling_text,
 )
 from backend.scenario_convert import scenario_to_v1
 from backend.scenario_runner import run_scenario
@@ -495,3 +498,135 @@ def test_a_battery_that_the_loss_took_a_little_below_its_minimum_is_planned_agai
 
     assert len(result.plans) == 2                                                          # both plans were made
     assert 108.0 < result.cases[ROLLING].cost_eur < 108.5                                  # a day alone cannot use its evening, and the loss of the held 10 kWh costs a little
+
+
+# ---------------------------------------------------------------------------
+# the forecast by weekday
+# ---------------------------------------------------------------------------
+
+def test_the_forecast_by_weekday_is_the_same_hour_of_the_same_weekday_of_the_week_before():
+    actual = np.arange(400, dtype=float)
+
+    assert forecast_values(actual, 200, 224, WEEKDAY) == list(actual[32:56])                       # 168 hours before
+    assert forecast_values(actual, 168, 192, WEEKDAY) == list(actual[0:24])                        # a week of history is enough
+    assert forecast_values(actual, 200, 400, WEEKDAY) == list(np.tile(actual[32:200], 2)[:200])    # a window of more than a week: the week again
+    assert forecast_values(actual, 100, 124, WEEKDAY) == list(actual[76:100])                      # less than a week: the day before
+    assert forecast_values(actual, 10, 20, WEEKDAY) == list(actual[10:20])                         # less than a day: the real values
+
+
+def test_the_forecast_by_weekday_uses_nothing_from_the_hours_that_are_planned():
+    actual = np.arange(500, dtype=float)
+
+    for begin, end in ((168, 192), (200, 400), (300, 324)):
+        assert max(forecast_values(actual, begin, end, WEEKDAY)) < begin
+
+
+def test_a_load_that_repeats_every_week_is_forecast_exactly_by_weekday_and_not_by_the_day_before():
+    hour = np.arange(21 * 24)
+    week = np.where((hour // 24) % 7 < 5, 50.0, 10.0) + (hour % 24)                               # workdays 50, the weekend 10, plus the hour
+    weekday_errors = [max(abs(np.array(forecast_values(week, begin, begin + 24, WEEKDAY)) - week[begin:begin + 24])) for begin in range(168, 480, 24)]
+    day_errors = [max(abs(np.array(forecast_values(week, begin, begin + 24, PERSISTENCE)) - week[begin:begin + 24])) for begin in range(168, 480, 24)]
+
+    assert max(weekday_errors) == 0.0
+    assert max(day_errors) == 40.0 and sum(error > 0 for error in day_errors) == 4      # only the Saturdays and the Mondays: the Sunday is like the Saturday
+
+
+def test_every_forecast_is_known_and_an_unknown_one_is_refused_whatever_the_hour():
+    assert FORECASTS == (WEEKDAY, PERSISTENCE, PERFECT)
+    for begin in (5, 30, 200):
+        with pytest.raises(RollingError, match="unknown forecast: oracle"):
+            forecast_values(np.arange(300, dtype=float), begin, begin + 10, "oracle")
+
+
+def test_a_backtest_with_the_forecast_by_weekday_runs_and_says_which_forecast_it_used():
+    hour = np.arange(10 * 24)
+    sun = 60 * np.clip(np.sin(np.pi * (hour % 24 - 6) / 12), 0, None)
+    plant = plant_of(hours=240, price=np.tile(evening_cheap_morning_dear(24), 10), pv=sun, feedin=0.04, demand=np.where((hour // 24) % 7 < 5, 30.0, 8.0))
+
+    result = backtest(plant, window_hours=24, step_hours=24, forecast=WEEKDAY)
+
+    assert result.forecast == WEEKDAY and len(result.plans) == 10
+    assert result.cases[FORESIGHT].cost_eur <= result.cases[ROLLING].cost_eur + 1e-9
+
+
+# ---------------------------------------------------------------------------
+# the course of each hour
+# ---------------------------------------------------------------------------
+
+def test_every_case_keeps_the_cost_and_the_content_of_each_hour_and_they_add_up_to_the_totals():
+    result = backtest(plant_of(price=evening_cheap_morning_dear(), initial_level=0.25, min_level=0.25, max_level=0.75), window_hours=48, step_hours=24,
+                      forecast=PERFECT)
+
+    for name in CASES:
+        case = result.cases[name]
+        assert len(case.hourly_cost) == 48 and len(case.level) == 48
+        assert case.hourly_cost.sum() == pytest.approx(case.cost_eur) and case.level[-1] == pytest.approx(case.end_level)
+    assert (result.cases[NO_STORAGE].level == 0.25).all() and (result.cases[RULE].level == 0.25).all()        # no surplus: the battery does nothing
+    assert result.cases[ROLLING].level.min() >= 0.25 - 1e-9 and result.cases[ROLLING].level.max() <= 0.75 + 1e-9
+    assert result.cases[ROLLING].level.max() == pytest.approx(0.75)                                         # and it uses the whole range
+    assert list(result.index) == list(pd.date_range("2023-01-02", periods=48, freq="h"))
+
+
+def test_the_cost_of_the_first_hours_is_the_price_times_the_demand_and_a_surplus_earns():
+    sun = np.zeros(24)
+    sun[10:12] = 30.0
+    result = backtest(plant_of(hours=24, price=np.full(24, 0.30), pv=sun, feedin=0.05), window_hours=24, step_hours=24, forecast=PERFECT)
+
+    no_storage = result.cases[NO_STORAGE].hourly_cost
+    assert no_storage[0] == pytest.approx(10 * 0.30) and no_storage[10] == pytest.approx(-20 * 0.05)            # 10 kW at 0.30, a surplus of 20 kW at 0.05
+
+
+# ---------------------------------------------------------------------------
+# a battery that is not usable
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("change, code", [
+    ({"capacity": 0.0}, "capacity"), ({"capacity": None}, "capacity"), ({"c_rate": 0.0}, "power"), ({"c_rate": None}, "power"),
+    ({"efficiency_charge": 0.0}, "efficiency"), ({"efficiency_discharge": None}, "efficiency"), ({"efficiency_charge": 1.2}, "efficiency"),
+])
+def test_a_battery_without_a_size_a_power_or_an_efficiency_is_refused_with_its_reason(change, code):
+    selected, tech, data, solver = inputs()
+    tech["battery"].update(change)
+
+    with pytest.raises(RollingError) as error:
+        plant_from_inputs(selected, tech, data, solver)
+
+    assert error.value.code == code
+
+
+# ---------------------------------------------------------------------------
+# the words of the errors
+# ---------------------------------------------------------------------------
+
+SAMPLES = {
+    "series_missing": {"name": "demand", "series": "load"}, "series_length": {"name": "demand", "series": "load", "steps": 48},
+    "unsupported": {"components": "heat_pump, chp"}, "needs_component": {"component": "grid"}, "fixed_size": {"component": "pv"},
+    "hourly_only": {}, "needs_feedin": {}, "price_length": {"steps": 48}, "range": {}, "initial_outside": {}, "unknown_forecast": {"method": "oracle"},
+    "plan_failed": {"start": "2023-01-02 00:00:00", "reason": "infeasible"}, "needs_battery": {}, "step": {}, "capacity": {}, "power": {},
+    "efficiency": {},
+}
+
+
+@pytest.mark.parametrize("code", list(SAMPLES))
+def test_every_error_has_a_sentence_in_both_languages_with_its_parameters_in_it(code):
+    from backend.i18n import Translator
+
+    error = RollingError(code, **SAMPLES[code])
+    english, german = rolling_text(error, Translator("en")), rolling_text(error, Translator("de"))
+
+    assert error.code == code and str(error) == english
+    assert english and german and german != english and "{" not in english and "{" not in german and "rolling.error" not in german
+    for value in SAMPLES[code].values():
+        assert str(value) in english and str(value) in german
+
+
+def test_an_error_survives_being_pickled_and_is_worded_in_german():
+    import pickle
+
+    from backend.i18n import Translator
+
+    error = RollingError("series_length", name="demand", series="load", steps=48)
+    again = pickle.loads(pickle.dumps(error))
+
+    assert again.code == "series_length" and again.params == error.params and str(again) == str(error)
+    assert rolling_text(again, Translator("de")) == "demand: die Zeitreihe 'load' muss für jede der 48 Stunden einen Wert haben"

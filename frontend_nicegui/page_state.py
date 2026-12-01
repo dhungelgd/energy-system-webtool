@@ -50,6 +50,8 @@ class PageState:
         self.profile_reading = False  # the file of the load profile is being read now
         self.profile_analysing = False  # the analysis of the profile is being worked out again (a choice was changed)
         self.profile_tab = "overview"  # the tab of the analysis that is shown: "overview", "patterns", "peaks" or "quality"
+        self.em = None                # the EMSession: the plant of the scenario, the settings of the test of the energy management and its result
+        self.em_running = False       # the test of the energy management is being run now
         self.profile_cap_share = 95  # the limit of the peaks tab as a percentage of the peak (analysis_view.CAP_DEFAULT_SHARE)
         self.bulk_done = None         # (how many series, from which file) after the last file was used
         self.bulk_card = None         # the card for the file with all the series (a refreshable), once it is drawn

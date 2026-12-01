@@ -30,6 +30,8 @@ AREAS = (
          "start.profile.button", "start.profile.continue", recommended=True),
     Area("optimization", "area.optimization", "tune", "start.optimization.title", "start.optimization.text",
          "start.optimization.button", "start.optimization.continue"),
+    Area("em", "area.em", "battery_charging_full", "start.em.title", "start.em.text", "start.em.button",
+         "start.em.continue"),
 )
 
 

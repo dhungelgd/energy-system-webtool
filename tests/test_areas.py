@@ -13,7 +13,7 @@ CATALOGS = Path(__file__).resolve().parent.parent / "backend" / "i18n"
 
 
 def test_the_start_page_comes_first_and_then_the_areas_in_the_order_of_the_list():
-    assert keys() == ["start", "profile", "optimization"] and START == "start"
+    assert keys() == ["start", "profile", "optimization", "em"] and START == "start"
 
 
 def test_the_start_page_and_each_area_are_places_and_nothing_else_is():
@@ -22,7 +22,8 @@ def test_the_start_page_and_each_area_are_places_and_nothing_else_is():
 
 
 def test_an_area_is_found_by_its_key_and_the_start_page_is_not_one():
-    assert area_of("profile") is AREAS[0] and area_of("optimization") is AREAS[1] and isinstance(AREAS[0], Area)
+    assert (area_of("profile") is AREAS[0] and area_of("optimization") is AREAS[1] and area_of("em") is AREAS[2]and
+            isinstance(AREAS[0], Area))
     with pytest.raises(StopIteration):
         area_of("start")
 
@@ -93,7 +94,7 @@ def test_the_area_can_be_changed_to_any_place_and_to_nothing_else():
     with pytest.raises(ValueError, match="unknown area 'energy'"):
         state.area = "energy"
 
-    assert state.area == "optimization"                                 # a refused name changes nothing
+    assert state.area == "em"                                           # a refused name changes nothing (the last place that was set)
 
 
 def test_changing_the_area_does_not_touch_what_was_built():

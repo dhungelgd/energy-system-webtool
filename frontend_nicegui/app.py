@@ -59,6 +59,7 @@ from frontend_nicegui.names import (
 )
 from frontend_nicegui import result_excel
 from frontend_nicegui.page_state import PageState
+from frontend_nicegui.em_view import make_em_view
 from frontend_nicegui.profile_view import make_profile_view
 from frontend_nicegui.result_tabs import render_result_tabs
 from frontend_nicegui.result_terms import bus_label
@@ -87,6 +88,7 @@ TITLE = "Energy System Web Tool"
 
 OPTIMIZATION = "optimization"       # the area that has the side sheet and the buttons of the top bar
 PROFILE = "profile"                 # the area of the load profile
+EM = "em"                           # the area of the energy management
 EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "scenarios_v2" / "pv_and_grid.json"   # for the start page
 
 NO_COMPONENT = "none"               # the panel of the drawer when no component is open
@@ -1107,6 +1109,7 @@ def home_page():
             for area in AREAS:
                 has_work = (area.key == OPTIMIZATION and len(state.draft) > 0) or (  # a scenario, a load profile file
                         area.key == PROFILE and state.profile is not None)
+                has_work = has_work or (area.key == EM and state.em is not None and state.em.result is not None)          # a test with a result
                 start_card(area.key, area.icon, tr(area.title), tr(area.text),
                            tr(area.resume if has_work else area.button),
                            lambda _, key=area.key: show_area(key), recommended=area.recommended)
@@ -1114,6 +1117,7 @@ def home_page():
                        tr("start.example.button"), open_example)
 
     profile_view = make_profile_view(state, open_area=show_area)
+    em_view = make_em_view(state, open_area=show_area)
 
     @ui.refreshable
     def content():
@@ -1126,6 +1130,9 @@ def home_page():
                 return
             if state.area == PROFILE:
                 profile_view()
+                return
+            if state.area == EM:
+                em_view()
                 return
 
             with ui.tabs(value=state.view, on_change=lambda event: setattr(state, "view", event.value)).classes(
